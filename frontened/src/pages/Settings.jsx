@@ -1,0 +1,504 @@
+﻿import { useState, useEffect } from "react"
+import { useNavigate } from "react-router-dom"
+import {
+  User, Bell, Shield, Monitor, ChevronRight, CheckCircle,
+  AlertTriangle, X, Save, Eye, History, Search, Lock,
+  BookOpen, Play, Volume2, Captions, Zap, Mail, Calendar,
+  CreditCard,
+} from "lucide-react"
+import { useAuth } from "../contexts/AuthContext"
+import api from "../services/api.js"
+
+/* â”€â”€â”€ shared UI helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+const Toast = ({ msg, type, onClose }) => (
+  <div
+    className={`fixed bottom-5 right-5 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl text-sm font-medium`}
+    style={{
+      background: type === "success" ? "rgba(16,185,129,0.15)" : "rgba(239,68,68,0.15)",
+      border: `1px solid ${type === "success" ? "rgba(16,185,129,0.3)" : "rgba(239,68,68,0.3)"}`,
+      color: type === "success" ? "#6ee7b7" : "#fca5a5",
+    }}
+  >
+    {type === "success"
+      ? <CheckCircle className="w-4 h-4 flex-shrink-0" style={{ color: "#10b981" }} />
+      : <AlertTriangle className="w-4 h-4 flex-shrink-0" style={{ color: "#ef4444" }} />}
+    <span>{msg}</span>
+    <button onClick={onClose} className="ml-1 opacity-60 hover:opacity-100"><X className="w-4 h-4" /></button>
+  </div>
+)
+
+const Toggle = ({ checked, onChange, disabled }) => (
+  <button
+    role="switch"
+    aria-checked={checked}
+    onClick={onChange}
+    disabled={disabled}
+    className="relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors focus:outline-none"
+    style={{
+      background: checked ? "#ec5b13" : "rgba(65,46,36,1)",
+      opacity: disabled ? 0.6 : 1,
+      cursor: disabled ? "not-allowed" : "pointer",
+    }}
+  >
+    <span
+      className="inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform"
+      style={{ transform: checked ? "translateX(24px)" : "translateX(4px)" }}
+    />
+  </button>
+)
+
+const SaveBtn = ({ saving, onClick }) => (
+  <button
+    onClick={onClick}
+    disabled={saving}
+    className="flex items-center gap-2 px-5 py-2.5 text-white rounded-xl text-sm font-bold transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+    style={{ background: "#ec5b13", boxShadow: "0 4px 15px rgba(236,91,19,0.25)" }}
+  >
+    {saving
+      ? <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+      : <Save className="w-4 h-4" />}
+    {saving ? "Savingâ€¦" : "Save changes"}
+  </button>
+)
+
+const SectionCard = ({ children, className = "" }) => (
+  <div
+    className={`rounded-2xl overflow-hidden ${className}`}
+    style={{
+      background: "rgba(236,91,19,0.05)",
+      backdropFilter: "blur(12px)",
+      WebkitBackdropFilter: "blur(12px)",
+      border: "1px solid rgba(236,91,19,0.1)",
+    }}
+  >
+    {children}
+  </div>
+)
+
+const Settings = () => {
+  const { user, updateUser } = useAuth()
+  const navigate = useNavigate()
+  const [activeTab, setActiveTab] = useState("account")
+  const [toast, setToast] = useState(null)
+
+  /* â”€â”€ notification state â”€â”€ */
+  const [notifSaving, setNotifSaving] = useState(null)
+  const [notif, setNotif] = useState({
+    subscriptions: false, recommendations: false,
+    comments: false, mentions: false, email: false,
+  })
+
+  /* â”€â”€ privacy state â”€â”€ */
+  const [privacy, setPrivacy] = useState({
+    watchHistoryEnabled: true, searchHistoryEnabled: true,
+    subscriptionListPublic: false, savedPlaylistsPublic: true,
+  })
+  const [privacySaving, setPrivacySaving] = useState(false)
+
+  /* â”€â”€ playback state â”€â”€ */
+  const [playback, setPlayback] = useState({
+    autoplay: true, quality: "1080p", volume: 75, subtitles: false,
+  })
+  const [playbackSaving, setPlaybackSaving] = useState(false)
+
+  /* â”€â”€ sync from user on load â”€â”€ */
+  useEffect(() => {
+    if (!user) return
+    setNotif({
+      subscriptions: user.notifyOnVideo ?? false,
+      recommendations: user.notifyOnPost ?? false,
+      comments: user.notifyOnComment ?? false,
+      mentions: user.notifyOnMention ?? false,
+      email: user.notifyOnEmail ?? false,
+    })
+    if (user.privacy) {
+      setPrivacy({
+        watchHistoryEnabled:    user.privacy.watchHistoryEnabled    ?? true,
+        searchHistoryEnabled:   user.privacy.searchHistoryEnabled   ?? true,
+        subscriptionListPublic: user.privacy.subscriptionListPublic ?? false,
+        savedPlaylistsPublic:   user.privacy.savedPlaylistsPublic   ?? true,
+      })
+    }
+    if (user.playback) {
+      setPlayback({
+        autoplay:  user.playback.autoplay  ?? true,
+        quality:   user.playback.quality   ?? "1080p",
+        volume:    user.playback.volume    ?? 75,
+        subtitles: user.playback.subtitles ?? false,
+      })
+    }
+  }, [user])
+
+  const showToast = (msg, type = "success") => {
+    setToast({ msg, type })
+    setTimeout(() => setToast(null), 3500)
+  }
+
+  const handleNotifToggle = async (key) => {
+    const endpointMap = {
+      subscriptions: '/users/toggle-notify-video',
+      recommendations: '/users/toggle-notify-post',
+      comments: '/users/toggle-notify-comment',
+      mentions: '/users/toggle-notify-mention',
+      email: '/users/toggle-notify-email',
+    }
+    const endpoint = endpointMap[key]
+    if (!endpoint) return
+    setNotifSaving(key)
+    try {
+      const res = await api.post(endpoint)
+      if (res?.data) updateUser(res.data)
+      setNotif(prev => ({ ...prev, [key]: !prev[key] }))
+    } catch {
+      showToast("Failed to update notification setting.", "error")
+    } finally {
+      setNotifSaving(null)
+    }
+  }
+
+  const handleSavePrivacy = async () => {
+    setPrivacySaving(true)
+    try {
+      const res = await api.patch("/users/preferences", { privacy })
+      if (res?.data) updateUser(res.data)
+      showToast("Privacy settings saved.")
+    } catch {
+      showToast("Failed to save privacy settings.", "error")
+    } finally {
+      setPrivacySaving(false)
+    }
+  }
+
+  const handleSavePlayback = async () => {
+    setPlaybackSaving(true)
+    try {
+      const res = await api.patch("/users/preferences", { playback })
+      if (res?.data) updateUser(res.data)
+      showToast("Playback settings saved.")
+    } catch {
+      showToast("Failed to save playback settings.", "error")
+    } finally {
+      setPlaybackSaving(false)
+    }
+  }
+
+  /* â•â•â•â•â•â•â•â•â•â•â•â•â•â• ACCOUNT â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+  const renderAccountSettings = () => (
+    <div className="space-y-6">
+      {/* Profile card */}
+      <SectionCard className="p-8">
+        <div className="flex flex-col md:flex-row items-center gap-8">
+          {/* Avatar */}
+          <div className="relative group flex-shrink-0">
+            <div
+              className="w-32 h-32 rounded-full overflow-hidden border-4"
+              style={{ borderColor: "rgba(236,91,19,0.2)" }}
+            >
+              {user?.avatar
+                ? <img src={user.avatar} alt={user.fullName} className="w-full h-full object-cover" />
+                : <div
+                    className="w-full h-full flex items-center justify-center text-white text-3xl font-bold"
+                    style={{ background: "#ec5b13" }}
+                  >
+                    {(user?.fullName || user?.userName || "U").charAt(0).toUpperCase()}
+                  </div>}
+            </div>
+            <button
+              onClick={() => navigate("/profile-settings")}
+              className="absolute bottom-0 right-0 w-10 h-10 rounded-full flex items-center justify-center text-white border-4 shadow-xl hover:scale-105 transition-transform"
+              style={{ background: "#ec5b13", borderColor: "#141414" }}
+            >
+              <User className="w-4 h-4" />
+            </button>
+          </div>
+          {/* Info */}
+          <div className="flex-1 text-center md:text-left">
+            <h3 className="text-2xl font-bold text-slate-100">{user?.fullName || "â€”"}</h3>
+            <p className="text-slate-400 mb-1">@{user?.userName || "â€”"}</p>
+            <p className="text-slate-500 text-sm mb-5">{user?.email || "â€”"}</p>
+            <button
+              onClick={() => navigate("/profile-settings")}
+              className="px-6 py-2.5 text-white rounded-xl font-bold text-sm transition-all"
+              style={{ background: "#ec5b13", boxShadow: "0 4px 15px rgba(236,91,19,0.2)" }}
+              onMouseEnter={e => { e.currentTarget.style.filter = "brightness(1.1)"; }}
+              onMouseLeave={e => { e.currentTarget.style.filter = ""; }}
+            >
+              Edit Profile &amp; Account Settings
+            </button>
+          </div>
+        </div>
+      </SectionCard>
+
+      {/* Quick links */}
+      <div className="space-y-2">
+        <h4 className="text-base font-bold text-slate-100 px-1">Quick Links</h4>
+        <div className="flex flex-col gap-3">
+          {[
+            { label: "Edit profile & avatar",    desc: "Update your public identity",              path: "/profile-settings", icon: User },
+            { label: "Change password",           desc: "Last changed 3 months ago",               path: "/profile-settings", icon: Lock },
+            { label: "Watch history",             desc: "Manage your activity and cleared history", path: "/watch-history",    icon: History },
+            { label: "Premium Subscription",      desc: "Manage billing and payments",              path: "#",                 icon: CreditCard },
+          ].map(({ label, desc, path, icon: Icon }) => (
+            <button
+              key={label}
+              onClick={() => navigate(path)}
+              className="group flex items-center justify-between p-4 rounded-2xl text-left transition-all w-full"
+              style={{ background: "rgba(236,91,19,0.05)", border: "1px solid rgba(236,91,19,0.05)" }}
+              onMouseEnter={e => { e.currentTarget.style.background = "rgba(236,91,19,0.1)"; }}
+              onMouseLeave={e => { e.currentTarget.style.background = "rgba(236,91,19,0.05)"; }}
+            >
+              <div className="flex items-center gap-4">
+                <div
+                  className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0"
+                  style={{ background: "rgba(236,91,19,0.2)", color: "#ec5b13" }}
+                >
+                  <Icon className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-slate-100 font-semibold text-sm">{label}</p>
+                  <p className="text-slate-500 text-xs">{desc}</p>
+                </div>
+              </div>
+              <ChevronRight
+                className="w-5 h-5 transition-colors flex-shrink-0"
+                style={{ color: "rgba(100,116,139,1)" }}
+              />
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+
+  /* â•â•â•â•â•â•â•â•â•â•â•â•â•â• NOTIFICATIONS â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+  const renderNotificationSettings = () => {
+    const rows = [
+      { key: "subscriptions",   label: "New videos",                desc: "When channels you subscribe to upload new videos",  icon: Play },
+      { key: "recommendations", label: "New tweets / posts",        desc: "When subscribed channels publish new tweets",       icon: Bell },
+      { key: "comments",        label: "Comments on my videos",     desc: "When someone comments on your videos",              icon: BookOpen },
+      { key: "mentions",        label: "Mentions",                  desc: "When someone mentions you in a comment",            icon: Zap },
+      { key: "email",           label: "Email notifications",       desc: "Receive notifications via email as well",           icon: Mail },
+    ]
+    return (
+      <SectionCard>
+        <div className="px-6 py-4" style={{ borderBottom: "1px solid rgba(236,91,19,0.1)" }}>
+          <h2 className="text-base font-bold text-slate-100">Push Notifications</h2>
+          <p className="text-xs text-slate-500 mt-0.5">Changes are saved automatically.</p>
+        </div>
+        <div>
+          {rows.map(({ key, label, desc, icon: Icon }, idx) => {
+            const isSaving = notifSaving === key
+            return (
+              <div
+                key={key}
+                className="flex items-center gap-4 px-6 py-4"
+                style={{ borderTop: idx === 0 ? "none" : "1px solid rgba(236,91,19,0.06)" }}
+              >
+                <div
+                  className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0"
+                  style={{ background: "rgba(236,91,19,0.2)", color: "#ec5b13" }}
+                >
+                  <Icon className="w-5 h-5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold text-slate-100">{label}</p>
+                  <p className="text-xs text-slate-500">{desc}</p>
+                </div>
+                {isSaving
+                  ? <span className="w-5 h-5 border-2 border-orange-200/30 border-t-orange-400 rounded-full animate-spin flex-shrink-0" />
+                  : <Toggle checked={notif[key]} onChange={() => handleNotifToggle(key)} />}
+              </div>
+            )
+          })}
+        </div>
+      </SectionCard>
+    )
+  }
+
+  /* â•â•â•â•â•â•â•â•â•â•â•â•â•â• PRIVACY â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+  const renderPrivacySettings = () => {
+    const rows = [
+      { key: "watchHistoryEnabled",    label: "Watch history",          desc: "Keep track of videos you've watched for better recommendations.", icon: History },
+      { key: "searchHistoryEnabled",   label: "Search history",         desc: "Save your search queries to improve results and suggestions.",    icon: Search },
+      { key: "subscriptionListPublic", label: "Public subscription list", desc: "Make your subscription list visible to other users.",           icon: Eye },
+      { key: "savedPlaylistsPublic",   label: "Public saved playlists", desc: "Allow others to see your saved playlists on your profile.",       icon: BookOpen },
+    ]
+    return (
+      <SectionCard>
+        <div className="px-6 py-4" style={{ borderBottom: "1px solid rgba(236,91,19,0.1)" }}>
+          <h2 className="text-base font-bold text-slate-100">Data &amp; Privacy</h2>
+          <p className="text-xs text-slate-500 mt-0.5">Control what data is recorded and what others can see.</p>
+        </div>
+        <div>
+          {rows.map(({ key, label, desc, icon: Icon }, idx) => (
+            <div
+              key={key}
+              className="flex items-start gap-4 px-6 py-5"
+              style={{ borderTop: idx === 0 ? "none" : "1px solid rgba(236,91,19,0.06)" }}
+            >
+              <div
+                className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5"
+                style={{ background: "rgba(236,91,19,0.2)", color: "#ec5b13" }}
+              >
+                <Icon className="w-5 h-5" />
+              </div>
+              <div className="flex-1 min-w-0 pr-4">
+                <p className="text-sm font-semibold text-slate-100">{label}</p>
+                <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">{desc}</p>
+              </div>
+              <Toggle checked={privacy[key]} onChange={() => setPrivacy(p => ({ ...p, [key]: !p[key] }))} />
+            </div>
+          ))}
+        </div>
+        <div
+          className="px-6 pb-5 pt-3 flex items-center justify-between"
+          style={{ borderTop: "1px solid rgba(236,91,19,0.1)" }}
+        >
+          <p className="text-xs text-slate-500">Preferences are saved to your account.</p>
+          <SaveBtn saving={privacySaving} onClick={handleSavePrivacy} />
+        </div>
+      </SectionCard>
+    )
+  }
+
+  /* â•â•â•â•â•â•â•â•â•â•â•â•â•â• PLAYBACK â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+  const renderPlaybackSettings = () => (
+    <SectionCard>
+      <div className="px-6 py-4" style={{ borderBottom: "1px solid rgba(236,91,19,0.1)" }}>
+        <h2 className="text-base font-bold text-slate-100">Playback Preferences</h2>
+        <p className="text-xs text-slate-500 mt-0.5">Customize how videos play across the platform.</p>
+      </div>
+      <div>
+        {/* Autoplay */}
+        <div className="flex items-center gap-4 px-6 py-4">
+          <div className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: "rgba(236,91,19,0.2)", color: "#ec5b13" }}>
+            <Play className="w-5 h-5" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-semibold text-slate-100">Autoplay next video</p>
+            <p className="text-xs text-slate-500">Automatically start the next video when the current one ends</p>
+          </div>
+          <Toggle checked={playback.autoplay} onChange={() => setPlayback(p => ({ ...p, autoplay: !p.autoplay }))} />
+        </div>
+        {/* Subtitles */}
+        <div className="flex items-center gap-4 px-6 py-4" style={{ borderTop: "1px solid rgba(236,91,19,0.06)" }}>
+          <div className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: "rgba(236,91,19,0.2)", color: "#ec5b13" }}>
+            <Captions className="w-5 h-5" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-semibold text-slate-100">Show subtitles by default</p>
+            <p className="text-xs text-slate-500">Automatically enable captions when available</p>
+          </div>
+          <Toggle checked={playback.subtitles} onChange={() => setPlayback(p => ({ ...p, subtitles: !p.subtitles }))} />
+        </div>
+        {/* Quality */}
+        <div className="flex items-center gap-4 px-6 py-4" style={{ borderTop: "1px solid rgba(236,91,19,0.06)" }}>
+          <div className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: "rgba(236,91,19,0.2)", color: "#ec5b13" }}>
+            <Monitor className="w-5 h-5" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-semibold text-slate-100">Default video quality</p>
+            <p className="text-xs text-slate-500">Preferred resolution when streaming</p>
+          </div>
+          <select
+            value={playback.quality}
+            onChange={(e) => setPlayback(p => ({ ...p, quality: e.target.value }))}
+            className="px-3 py-1.5 rounded-lg text-sm text-slate-200 outline-none flex-shrink-0"
+            style={{
+              background: "rgba(58,40,30,1)",
+              border: "1px solid rgba(65,46,36,1)",
+              colorScheme: "dark",
+            }}
+          >
+            {["144p","240p","360p","480p","720p","1080p","1440p","2160p"].map(q => (
+              <option key={q} value={q}>{q === "2160p" ? "4K (2160p)" : q}</option>
+            ))}
+          </select>
+        </div>
+        {/* Volume */}
+        <div className="px-6 py-4" style={{ borderTop: "1px solid rgba(236,91,19,0.06)" }}>
+          <div className="flex items-center gap-4 mb-3">
+            <div className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: "rgba(236,91,19,0.2)", color: "#ec5b13" }}>
+              <Volume2 className="w-5 h-5" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-semibold text-slate-100">Default volume</p>
+              <p className="text-xs text-slate-500">Starting volume when opening a video</p>
+            </div>
+            <span className="text-sm font-bold text-slate-300 w-10 text-right flex-shrink-0">{playback.volume}%</span>
+          </div>
+          <div className="ml-14">
+            <input
+              type="range" min="0" max="100" value={playback.volume}
+              onChange={(e) => setPlayback(p => ({ ...p, volume: parseInt(e.target.value) }))}
+              className="w-full h-2 cursor-pointer rounded-full"
+              style={{ accentColor: "#ec5b13" }}
+            />
+            <div className="flex justify-between text-xs text-slate-600 mt-1 select-none">
+              <span>0%</span><span>50%</span><span>100%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div
+        className="px-6 pb-5 pt-3 flex items-center justify-between"
+        style={{ borderTop: "1px solid rgba(236,91,19,0.1)" }}
+      >
+        <p className="text-xs text-slate-500">These preferences are saved to your account.</p>
+        <SaveBtn saving={playbackSaving} onClick={handleSavePlayback} />
+      </div>
+    </SectionCard>
+  )
+
+  const tabs = [
+    { id: "account",       label: "Account",       icon: User },
+    { id: "notifications", label: "Notifications", icon: Bell },
+    { id: "privacy",       label: "Privacy",       icon: Shield },
+    { id: "playback",      label: "Playback",      icon: Monitor },
+  ]
+
+  return (
+    <div className="min-h-screen flex flex-col" style={{ background: "#141414" }}>
+      {toast && <Toast msg={toast.msg} type={toast.type} onClose={() => setToast(null)} />}
+
+      {/* â”€â”€ Content â”€â”€ */}
+      <div className="flex-1 overflow-y-auto p-4 md:p-8 max-w-5xl mx-auto w-full">
+        {/* Title */}
+        <div className="mb-8">
+          <h1 className="text-3xl font-bold text-slate-100 mb-2">Settings</h1>
+          <p className="text-slate-400">Manage your account preferences and security settings.</p>
+        </div>
+
+        {/* Tabs */}
+        <div
+          className="flex mb-8 overflow-x-auto whitespace-nowrap"
+          style={{ borderBottom: "1px solid rgba(236,91,19,0.1)" }}
+        >
+          {tabs.map(tab => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className="px-6 py-3 text-sm font-semibold transition-all flex items-center gap-2 border-b-2"
+              style={{
+                borderBottomColor: activeTab === tab.id ? "#ec5b13" : "transparent",
+                color: activeTab === tab.id ? "#ec5b13" : "rgba(148,163,184,1)",
+              }}
+              onMouseEnter={e => { if (activeTab !== tab.id) e.currentTarget.style.color = "#e2e8f0"; }}
+              onMouseLeave={e => { if (activeTab !== tab.id) e.currentTarget.style.color = "rgba(148,163,184,1)"; }}
+            >
+              <tab.icon className="w-4 h-4" />
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {activeTab === "account"       && renderAccountSettings()}
+        {activeTab === "notifications" && renderNotificationSettings()}
+        {activeTab === "privacy"       && renderPrivacySettings()}
+        {activeTab === "playback"      && renderPlaybackSettings()}
+      </div>
+    </div>
+  )
+}
+
+export default Settings
